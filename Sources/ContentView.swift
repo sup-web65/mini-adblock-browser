@@ -1,0 +1,109 @@
+import SwiftUI
+import WebKit
+
+struct ContentView: View {
+    @StateObject private var model = BrowserModel()
+    @FocusState private var isAddressFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Address bar + AdBlock toggle
+            HStack(spacing: 8) {
+                Button {
+                    model.adBlockEnabled.toggle()
+                } label: {
+                    Image(systemName: model.adBlockEnabled ? "shield.fill" : "shield.slash")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(model.adBlockEnabled ? .green : .secondary)
+                        .frame(width: 32, height: 32)
+                }
+                .accessibilityLabel(model.adBlockEnabled ? "Disable ad blocker" : "Enable ad blocker")
+
+                TextField("Search or enter website", text: $model.urlText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 15))
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .focused($isAddressFocused)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color(.secondarySystemBackground))
+                    .cornerRadius(10)
+                    .onSubmit {
+                        isAddressFocused = false
+                        model.loadInput()
+                    }
+
+                Button {
+                    isAddressFocused = false
+                    model.reloadOrStop()
+                } label: {
+                    Image(systemName: model.isLoading ? "xmark" : "arrow.clockwise")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 32, height: 32)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(.systemBackground))
+
+            // Loading progress bar
+            if model.isLoading && model.progress < 1.0 {
+                ProgressView(value: model.progress)
+                    .progressViewStyle(.linear)
+                    .tint(.blue)
+            }
+
+            Divider()
+
+            // Web content
+            WebViewRepresentable(webView: model.webView)
+                .ignoresSafeArea(edges: .horizontal)
+
+            Divider()
+
+            // Bottom navigation bar
+            HStack {
+                Button { model.goBack() } label: {
+                    Image(systemName: "chevron.left")
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .disabled(!model.canGoBack)
+
+                Button { model.goForward() } label: {
+                    Image(systemName: "chevron.right")
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .disabled(!model.canGoForward)
+
+                Button { model.loadHome() } label: {
+                    Image(systemName: "house")
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                }
+
+                Button {
+                    model.adBlockEnabled.toggle()
+                } label: {
+                    Text(model.adBlockEnabled ? "AdBlock ON" : "AdBlock OFF")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(model.adBlockEnabled ? .green : .secondary)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                }
+            }
+            .padding(.horizontal, 8)
+            .background(Color(.systemBackground))
+        }
+    }
+}
+
+private struct WebViewRepresentable: UIViewRepresentable {
+    let webView: WKWebView
+
+    func makeUIView(context: Context) -> WKWebView {
+        webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
