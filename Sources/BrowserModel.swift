@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import Foundation
+import UIKit
 import WebKit
 
 final class BrowserModel: NSObject, ObservableObject {
@@ -26,6 +27,8 @@ final class BrowserModel: NSObject, ObservableObject {
     let webView: WKWebView
     private var ruleList: WKContentRuleList?
     private var observations: [NSKeyValueObservation] = []
+    private var notificationObservers: [NSObjectProtocol] = []
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
     static let homeURL = URL(string: "https://duckduckgo.com")!
 
@@ -46,6 +49,7 @@ final class BrowserModel: NSObject, ObservableObject {
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         setupObservers()
+        setupLifecycleObservers()
 
         AdBlockRules.compile { [weak self] list in
             guard let self = self else { return }
@@ -53,6 +57,11 @@ final class BrowserModel: NSObject, ObservableObject {
             self.applyContentRulesAndScripts(reload: false)
             self.loadHome()
         }
+    }
+
+    deinit {
+        notificationObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        endBackgroundTask()
     }
 
     private func configureAudioSession() {
@@ -91,6 +100,82 @@ final class BrowserModel: NSObject, ObservableObject {
                 }
             }
         ]
+    }
+
+    private func setupLifecycleObservers() {
+        let center = NotificationCenter.default
+
+        let willResign = center.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleEnteringBackground()
+        }
+
+        let didEnterBg = center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleEnteringBackground()
+        }
+
+        let didBecomeActive = center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.endBackgroundTask()
+            self?.webView.evaluateJavaScript("window.__miniClearBackground && window.__miniClearBackground();", completionHandler: nil)
+        }
+
+        notificationObservers = [willResign, didEnterBg, didBecomeActive]
+    }
+
+    private func handleEnteringBackground() {
+        guard backgroundPlayEnabled else { return }
+
+        try? AVAudioSession.sharedInstance().setActive(true)
+        webView.evaluateJavaScript("window.__miniMarkBackground && window.__miniMarkBackground();", completionHandler: nil)
+
+        if bgTask == .invalid {
+            bgTask = UIApplication.shared.beginBackgroundTask(withName: "MiniBrowserAudioResume") { [weak self] in
+                self?.endBackgroundTask()
+            }
+        }
+
+        // Backup native resume triggers in case iOS WebKit pauses the video element on lock
+        let resumeJS = """
+        (() => {
+          if (typeof window.__miniResumeUntil === 'number' && Date.now() < window.__miniResumeUntil) {
+            document.querySelectorAll('video, audio').forEach((m) => {
+              if (m.paused && !m.ended) {
+                const p = m.play();
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+              }
+            });
+          }
+        })();
+        """
+
+        for delay in [0.3, 0.8, 1.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self = self, self.backgroundPlayEnabled else { return }
+                self.webView.evaluateJavaScript(resumeJS, completionHandler: nil)
+            }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            self?.endBackgroundTask()
+        }
+    }
+
+    private func endBackgroundTask() {
+        if bgTask != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTask)
+            bgTask = .invalid
+        }
     }
 
     private func applyContentRulesAndScripts(reload: Bool) {

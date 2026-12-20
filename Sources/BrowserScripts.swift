@@ -2,7 +2,8 @@ import WebKit
 
 enum BrowserScripts {
     /// Prevents websites (such as YouTube mobile web) from detecting that the
-    /// screen is locked or the app moved to the background, so audio keeps playing.
+    /// screen is locked or the app moved to the background, and automatically
+    /// resumes playback if iOS WebKit sends an unexpected pause during lock.
     static let backgroundPlaySource: String = """
     (() => {
       if (window.__miniBgPlayInstalled) return;
@@ -26,6 +27,61 @@ enum BrowserScripts {
       }
 
       document.onvisibilitychange = null;
+
+      let lastUserTapAt = 0;
+      const markUserInteraction = () => {
+        lastUserTapAt = Date.now();
+      };
+      for (const evt of ['touchstart', 'pointerdown', 'click', 'keydown']) {
+        document.addEventListener(evt, markUserInteraction, true);
+      }
+
+      const bgMediaSet = new Set();
+      window.__miniResumeUntil = 0;
+
+      function resumeMarkedMedia() {
+        if (Date.now() > window.__miniResumeUntil) return;
+        bgMediaSet.forEach((media) => {
+          if (media && media.isConnected && media.paused && !media.ended) {
+            try {
+              const p = media.play();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch (e) {}
+          }
+        });
+      }
+
+      window.__miniMarkBackground = () => {
+        const mediaNodes = document.querySelectorAll('video, audio');
+        let hasPlaying = false;
+        mediaNodes.forEach((media) => {
+          if (!media.paused && !media.ended) {
+            bgMediaSet.add(media);
+            hasPlaying = true;
+          }
+        });
+        if (!hasPlaying && bgMediaSet.size === 0) return;
+
+        // Only auto-resume during the short transition window when locking screen
+        window.__miniResumeUntil = Date.now() + 5000;
+        [150, 400, 800, 1400].forEach((delay) => {
+          setTimeout(resumeMarkedMedia, delay);
+        });
+      };
+
+      window.__miniClearBackground = () => {
+        window.__miniResumeUntil = 0;
+        bgMediaSet.clear();
+      };
+
+      document.addEventListener('pause', (e) => {
+        const target = e.target;
+        if (!target || (target.tagName !== 'VIDEO' && target.tagName !== 'AUDIO')) return;
+        const userJustTapped = (Date.now() - lastUserTapAt) < 1200;
+        if (!userJustTapped && bgMediaSet.has(target) && Date.now() < window.__miniResumeUntil) {
+          setTimeout(resumeMarkedMedia, 80);
+        }
+      }, true);
     })();
     """
 
