@@ -37,6 +37,16 @@ struct ContentView: View {
                     }
 
                 Button {
+                    model.desktopModeEnabled.toggle()
+                } label: {
+                    Image(systemName: model.desktopModeEnabled ? "desktopcomputer" : "iphone")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(model.desktopModeEnabled ? .orange : .secondary)
+                        .frame(width: 28, height: 32)
+                }
+                .accessibilityLabel(model.desktopModeEnabled ? "Switch to mobile site" : "Switch to desktop site")
+
+                Button {
                     isAddressFocused = false
                     model.reloadOrStop()
                 } label: {

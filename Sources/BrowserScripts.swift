@@ -42,7 +42,13 @@ enum BrowserScripts {
       function resumeMarkedMedia() {
         if (Date.now() > window.__miniResumeUntil) return;
         bgMediaSet.forEach((media) => {
-          if (media && media.isConnected && media.paused && !media.ended) {
+          if (!media || !media.isConnected || media.ended) return;
+          // Ensure our own ad-skipper didn't leave the media muted
+          if (window.__miniMutedByAdSkip && !window.__miniAdShowingNow) {
+            media.muted = false;
+            window.__miniMutedByAdSkip = false;
+          }
+          if (media.paused) {
             try {
               const p = media.play();
               if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -62,9 +68,8 @@ enum BrowserScripts {
         });
         if (!hasPlaying && bgMediaSet.size === 0) return;
 
-        // Only auto-resume during the short transition window when locking screen
         window.__miniResumeUntil = Date.now() + 5000;
-        [150, 400, 800, 1400].forEach((delay) => {
+        [200, 500, 1000].forEach((delay) => {
           setTimeout(resumeMarkedMedia, delay);
         });
       };
@@ -86,11 +91,14 @@ enum BrowserScripts {
     """
 
     /// Automatically clicks Skip Ad buttons, dismisses overlay ads, and
-    /// fast-forwards unskippable video ads when an ad player state is detected.
+    /// fast-forwards unskippable video ads without leaving the video muted.
     static let adSkipSource: String = """
     (() => {
       if (window.__miniAdSkipInstalled) return;
       window.__miniAdSkipInstalled = true;
+
+      window.__miniMutedByAdSkip = false;
+      window.__miniAdShowingNow = false;
 
       const skipSelectors = [
         '.ytp-ad-skip-button',
@@ -108,7 +116,7 @@ enum BrowserScripts {
         '.ytp-ad-preview-container'
       ];
 
-      let wasAdPlaying = false;
+      let savedPlaybackRate = 1;
       let savedMuted = false;
 
       function tryClick(selectors) {
@@ -127,30 +135,35 @@ enum BrowserScripts {
         tryClick(closeSelectors);
 
         const player = document.querySelector('#movie_player, .html5-video-player');
-        const adShowing = player && (
-          player.classList.contains('ad-showing') ||
-          player.classList.contains('ad-interrupting')
+        const adShowing = Boolean(
+          player && (
+            player.classList.contains('ad-showing') ||
+            player.classList.contains('ad-interrupting')
+          )
         );
+        window.__miniAdShowingNow = adShowing;
 
         const video = document.querySelector('video');
         if (!video) return;
 
         if (adShowing) {
-          if (!wasAdPlaying) {
+          if (!window.__miniMutedByAdSkip) {
             savedMuted = video.muted;
-            wasAdPlaying = true;
+            savedPlaybackRate = video.playbackRate > 0 && video.playbackRate <= 4 ? video.playbackRate : 1;
+            window.__miniMutedByAdSkip = true;
           }
           video.muted = true;
           video.playbackRate = 16;
           if (isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.1) {
             try { video.currentTime = video.duration - 0.05; } catch (e) {}
           }
-        } else if (wasAdPlaying) {
-          wasAdPlaying = false;
+        } else if (window.__miniMutedByAdSkip) {
+          window.__miniMutedByAdSkip = false;
           video.muted = savedMuted;
-          if (video.playbackRate > 4) {
-            video.playbackRate = 1;
+          if (video.volume === 0) {
+            video.volume = 1;
           }
+          video.playbackRate = savedPlaybackRate || 1;
         }
       }
 

@@ -23,6 +23,12 @@ final class BrowserModel: NSObject, ObservableObject {
             applyContentRulesAndScripts(reload: true)
         }
     }
+    @Published var desktopModeEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(desktopModeEnabled, forKey: "desktopModeEnabled")
+            applyUserAgent(reload: true)
+        }
+    }
 
     let webView: WKWebView
     private var ruleList: WKContentRuleList?
@@ -31,12 +37,15 @@ final class BrowserModel: NSObject, ObservableObject {
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
     static let homeURL = URL(string: "https://duckduckgo.com")!
+    private static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
     override init() {
         let savedAdBlock = UserDefaults.standard.object(forKey: "adBlockEnabled") as? Bool ?? true
         let savedBgPlay = UserDefaults.standard.object(forKey: "backgroundPlayEnabled") as? Bool ?? true
+        let savedDesktop = UserDefaults.standard.object(forKey: "desktopModeEnabled") as? Bool ?? false
         self.adBlockEnabled = savedAdBlock
         self.backgroundPlayEnabled = savedBgPlay
+        self.desktopModeEnabled = savedDesktop
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
@@ -46,6 +55,7 @@ final class BrowserModel: NSObject, ObservableObject {
         super.init()
 
         configureAudioSession()
+        applyUserAgent(reload: false)
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         setupObservers()
@@ -68,13 +78,21 @@ final class BrowserModel: NSObject, ObservableObject {
         let session = AVAudioSession.sharedInstance()
         do {
             if backgroundPlayEnabled {
-                try session.setCategory(.playback, mode: .moviePlayback, options: [])
+                // Use .default mode instead of .moviePlayback for reliable background audio
+                try session.setCategory(.playback, mode: .default, options: [])
                 try session.setActive(true)
             } else {
                 try session.setCategory(.ambient, mode: .default, options: [])
             }
         } catch {
             print("Failed to configure AVAudioSession: \(error.localizedDescription)")
+        }
+    }
+
+    private func applyUserAgent(reload: Bool) {
+        webView.customUserAgent = desktopModeEnabled ? Self.desktopUserAgent : nil
+        if reload {
+            webView.reload()
         }
     }
 
@@ -113,30 +131,37 @@ final class BrowserModel: NSObject, ObservableObject {
             self?.handleEnteringBackground()
         }
 
-        let didEnterBg = center.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.handleEnteringBackground()
-        }
-
         let didBecomeActive = center.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             self?.endBackgroundTask()
+            self?.configureAudioSession()
             self?.webView.evaluateJavaScript("window.__miniClearBackground && window.__miniClearBackground();", completionHandler: nil)
         }
 
-        notificationObservers = [willResign, didEnterBg, didBecomeActive]
+        let interruption = center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self = self, self.backgroundPlayEnabled,
+                  let info = notification.userInfo,
+                  let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
+
+            if type == .ended {
+                try? AVAudioSession.sharedInstance().setActive(true)
+            }
+        }
+
+        notificationObservers = [willResign, didBecomeActive, interruption]
     }
 
     private func handleEnteringBackground() {
         guard backgroundPlayEnabled else { return }
 
-        try? AVAudioSession.sharedInstance().setActive(true)
         webView.evaluateJavaScript("window.__miniMarkBackground && window.__miniMarkBackground();", completionHandler: nil)
 
         if bgTask == .invalid {
@@ -145,11 +170,15 @@ final class BrowserModel: NSObject, ObservableObject {
             }
         }
 
-        // Backup native resume triggers in case iOS WebKit pauses the video element on lock
+        // Only re-activate audio session & unmute/resume without looping aggressively
         let resumeJS = """
         (() => {
           if (typeof window.__miniResumeUntil === 'number' && Date.now() < window.__miniResumeUntil) {
             document.querySelectorAll('video, audio').forEach((m) => {
+              if (window.__miniMutedByAdSkip && !window.__miniAdShowingNow) {
+                m.muted = false;
+                window.__miniMutedByAdSkip = false;
+              }
               if (m.paused && !m.ended) {
                 const p = m.play();
                 if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -159,14 +188,15 @@ final class BrowserModel: NSObject, ObservableObject {
         })();
         """
 
-        for delay in [0.3, 0.8, 1.5] {
+        for delay in [0.25, 0.7] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self = self, self.backgroundPlayEnabled else { return }
+                try? AVAudioSession.sharedInstance().setActive(true)
                 self.webView.evaluateJavaScript(resumeJS, completionHandler: nil)
             }
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             self?.endBackgroundTask()
         }
     }
