@@ -1,9 +1,10 @@
+import AVFoundation
 import Combine
 import Foundation
 import WebKit
 
 final class BrowserModel: NSObject, ObservableObject {
-    @Published var urlText: String = "https://example.com"
+    @Published var urlText: String = "https://duckduckgo.com"
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
     @Published var isLoading: Bool = false
@@ -11,7 +12,14 @@ final class BrowserModel: NSObject, ObservableObject {
     @Published var adBlockEnabled: Bool {
         didSet {
             UserDefaults.standard.set(adBlockEnabled, forKey: "adBlockEnabled")
-            applyAdBlockState(reload: true)
+            applyContentRulesAndScripts(reload: true)
+        }
+    }
+    @Published var backgroundPlayEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(backgroundPlayEnabled, forKey: "backgroundPlayEnabled")
+            configureAudioSession()
+            applyContentRulesAndScripts(reload: true)
         }
     }
 
@@ -23,13 +31,18 @@ final class BrowserModel: NSObject, ObservableObject {
 
     override init() {
         let savedAdBlock = UserDefaults.standard.object(forKey: "adBlockEnabled") as? Bool ?? true
+        let savedBgPlay = UserDefaults.standard.object(forKey: "backgroundPlayEnabled") as? Bool ?? true
         self.adBlockEnabled = savedAdBlock
+        self.backgroundPlayEnabled = savedBgPlay
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
 
+        configureAudioSession()
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         setupObservers()
@@ -37,8 +50,22 @@ final class BrowserModel: NSObject, ObservableObject {
         AdBlockRules.compile { [weak self] list in
             guard let self = self else { return }
             self.ruleList = list
-            self.applyAdBlockState(reload: false)
+            self.applyContentRulesAndScripts(reload: false)
             self.loadHome()
+        }
+    }
+
+    private func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            if backgroundPlayEnabled {
+                try session.setCategory(.playback, mode: .moviePlayback, options: [])
+                try session.setActive(true)
+            } else {
+                try session.setCategory(.ambient, mode: .default, options: [])
+            }
+        } catch {
+            print("Failed to configure AVAudioSession: \(error.localizedDescription)")
         }
     }
 
@@ -66,12 +93,22 @@ final class BrowserModel: NSObject, ObservableObject {
         ]
     }
 
-    private func applyAdBlockState(reload: Bool) {
+    private func applyContentRulesAndScripts(reload: Bool) {
         let controller = webView.configuration.userContentController
         controller.removeAllContentRuleLists()
-        if adBlockEnabled, let ruleList = ruleList {
-            controller.add(ruleList)
+        controller.removeAllUserScripts()
+
+        if adBlockEnabled {
+            if let ruleList = ruleList {
+                controller.add(ruleList)
+            }
+            controller.addUserScript(BrowserScripts.makeAdSkipScript())
         }
+
+        if backgroundPlayEnabled {
+            controller.addUserScript(BrowserScripts.makeBackgroundPlayScript())
+        }
+
         if reload {
             webView.reload()
         }

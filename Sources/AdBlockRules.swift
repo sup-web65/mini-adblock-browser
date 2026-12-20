@@ -2,7 +2,7 @@ import Foundation
 import WebKit
 
 enum AdBlockRules {
-    static let ruleListIdentifier = "mini-browser-adblock-rules-v1"
+    static let ruleListIdentifier = "mini-browser-adblock-rules-v2"
 
     /// Default ad & tracker blocking rules in WebKit Content Blocker JSON format.
     /// You can add more domains or CSS selectors here anytime.
@@ -30,6 +30,14 @@ enum AdBlockRules {
       },
       {
         "trigger": { "url-filter": ".*://([^/]+\\\\.)?google-analytics\\\\.com/.*" },
+        "action": { "type": "block" }
+      },
+      {
+        "trigger": { "url-filter": ".*://imasdk\\\\.googleapis\\\\.com/.*" },
+        "action": { "type": "block" }
+      },
+      {
+        "trigger": { "url-filter": ".*://([^/]+\\\\.)?youtube\\\\.com/(api/stats/ads|pagead/|ptracking).*" },
         "action": { "type": "block" }
       },
       {
@@ -96,7 +104,7 @@ enum AdBlockRules {
         "trigger": { "url-filter": ".*" },
         "action": {
           "type": "css-display-none",
-          "selector": "ins.adsbygoogle, .adsbygoogle, [id^='div-gpt-ad'], [id^='google_ads_'], .ad-banner, .ads-container, .taboola-widget, .outbrain-widget"
+          "selector": "ins.adsbygoogle, .adsbygoogle, [id^='div-gpt-ad'], [id^='google_ads_'], .ad-banner, .ads-container, .taboola-widget, .outbrain-widget, .ytp-ad-overlay-container, .ytp-ad-text-overlay, ytm-promoted-sparkles-web-renderer, ytm-promoted-video-renderer, ytm-companion-ad-renderer, ytd-ad-slot-renderer, ytd-promoted-sparkles-web-renderer, ytd-display-ad-renderer, ad-slot-renderer"
         }
       }
     ]

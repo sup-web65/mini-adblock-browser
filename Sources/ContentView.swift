@@ -84,9 +84,22 @@ struct ContentView: View {
                 }
 
                 Button {
+                    model.backgroundPlayEnabled.toggle()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: model.backgroundPlayEnabled ? "play.circle.fill" : "play.slash")
+                        Text("BG")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundColor(model.backgroundPlayEnabled ? .blue : .secondary)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .accessibilityLabel(model.backgroundPlayEnabled ? "Disable background playback" : "Enable background playback")
+
+                Button {
                     model.adBlockEnabled.toggle()
                 } label: {
-                    Text(model.adBlockEnabled ? "AdBlock ON" : "AdBlock OFF")
+                    Text(model.adBlockEnabled ? "AdBlock" : "Ads ON")
                         .font(.caption.weight(.semibold))
                         .foregroundColor(model.adBlockEnabled ? .green : .secondary)
                         .frame(maxWidth: .infinity, minHeight: 40)
