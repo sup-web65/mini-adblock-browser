@@ -5,28 +5,30 @@ import UIKit
 import WebKit
 
 final class BrowserModel: NSObject, ObservableObject {
-    @Published var urlText: String = "https://duckduckgo.com"
+    @Published var urlText: String = ""
+    @Published var showingHome: Bool = true
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
     @Published var isLoading: Bool = false
     @Published var progress: Double = 0
+    @Published var bookmarks: [BookmarkItem] = []
     @Published var adBlockEnabled: Bool {
         didSet {
             UserDefaults.standard.set(adBlockEnabled, forKey: "adBlockEnabled")
-            applyContentRulesAndScripts(reload: true)
+            applyContentRulesAndScripts(reload: !showingHome)
         }
     }
     @Published var backgroundPlayEnabled: Bool {
         didSet {
             UserDefaults.standard.set(backgroundPlayEnabled, forKey: "backgroundPlayEnabled")
             configureAudioSession()
-            applyContentRulesAndScripts(reload: true)
+            applyContentRulesAndScripts(reload: !showingHome)
         }
     }
     @Published var desktopModeEnabled: Bool {
         didSet {
             UserDefaults.standard.set(desktopModeEnabled, forKey: "desktopModeEnabled")
-            applyUserAgent(reload: true)
+            applyUserAgent(reload: !showingHome)
         }
     }
 
@@ -36,8 +38,14 @@ final class BrowserModel: NSObject, ObservableObject {
     private var notificationObservers: [NSObjectProtocol] = []
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
-    static let homeURL = URL(string: "https://duckduckgo.com")!
+    private static let bookmarksStorageKey = "savedBookmarksV1"
     private static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+
+    private static let defaultBookmarks: [BookmarkItem] = [
+        BookmarkItem(title: "YouTube", url: "https://m.youtube.com"),
+        BookmarkItem(title: "Google", url: "https://www.google.com"),
+        BookmarkItem(title: "Wikipedia", url: "https://www.wikipedia.org")
+    ]
 
     override init() {
         let savedAdBlock = UserDefaults.standard.object(forKey: "adBlockEnabled") as? Bool ?? true
@@ -54,6 +62,7 @@ final class BrowserModel: NSObject, ObservableObject {
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
 
+        self.bookmarks = Self.loadBookmarks()
         configureAudioSession()
         applyUserAgent(reload: false)
         webView.navigationDelegate = self
@@ -65,7 +74,6 @@ final class BrowserModel: NSObject, ObservableObject {
             guard let self = self else { return }
             self.ruleList = list
             self.applyContentRulesAndScripts(reload: false)
-            self.loadHome()
         }
     }
 
@@ -74,11 +82,54 @@ final class BrowserModel: NSObject, ObservableObject {
         endBackgroundTask()
     }
 
+    // MARK: - Bookmarks
+
+    private static func loadBookmarks() -> [BookmarkItem] {
+        guard let data = UserDefaults.standard.data(forKey: bookmarksStorageKey),
+              let decoded = try? JSONDecoder().decode([BookmarkItem].self, from: data) else {
+            return defaultBookmarks
+        }
+        return decoded
+    }
+
+    private func saveBookmarks() {
+        if let encoded = try? JSONEncoder().encode(bookmarks) {
+            UserDefaults.standard.set(encoded, forKey: Self.bookmarksStorageKey)
+        }
+    }
+
+    private static func normalizedBookmarkURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed), url.scheme != nil {
+            return trimmed
+        }
+        return "https://\(trimmed)"
+    }
+
+    func addBookmark(title: String, url: String) {
+        let normalized = Self.normalizedBookmarkURL(url)
+        bookmarks.append(BookmarkItem(title: title, url: normalized))
+        saveBookmarks()
+    }
+
+    func updateBookmark(id: UUID, title: String, url: String) {
+        guard let index = bookmarks.firstIndex(where: { $0.id == id }) else { return }
+        bookmarks[index].title = title
+        bookmarks[index].url = Self.normalizedBookmarkURL(url)
+        saveBookmarks()
+    }
+
+    func deleteBookmark(id: UUID) {
+        bookmarks.removeAll { $0.id == id }
+        saveBookmarks()
+    }
+
+    // MARK: - Audio & WebView
+
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
             if backgroundPlayEnabled {
-                // Use .default mode instead of .moviePlayback for reliable background audio
                 try session.setCategory(.playback, mode: .default, options: [])
                 try session.setActive(true)
             } else {
@@ -112,8 +163,9 @@ final class BrowserModel: NSObject, ObservableObject {
             },
             webView.observe(\.url, options: [.new]) { [weak self] view, _ in
                 DispatchQueue.main.async {
+                    guard let self = self, !self.showingHome else { return }
                     if let absolute = view.url?.absoluteString {
-                        self?.urlText = absolute
+                        self.urlText = absolute
                     }
                 }
             }
@@ -170,7 +222,6 @@ final class BrowserModel: NSObject, ObservableObject {
             }
         }
 
-        // Only re-activate audio session & unmute/resume without looping aggressively
         let resumeJS = """
         (() => {
           if (typeof window.__miniResumeUntil === 'number' && Date.now() < window.__miniResumeUntil) {
@@ -229,8 +280,14 @@ final class BrowserModel: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - Navigation
+
     func loadInput() {
-        let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        openURLString(urlText)
+    }
+
+    func openURLString(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
         let targetURL: URL
@@ -241,26 +298,43 @@ final class BrowserModel: NSObject, ObservableObject {
             targetURL = httpsURL
         } else {
             let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? trimmed
-            targetURL = URL(string: "https://duckduckgo.com/?q=\(encoded)")!
+            targetURL = URL(string: "https://www.google.com/search?q=\(encoded)")!
         }
 
+        showingHome = false
+        urlText = targetURL.absoluteString
         webView.load(URLRequest(url: targetURL))
     }
 
     func loadHome() {
-        urlText = Self.homeURL.absoluteString
-        webView.load(URLRequest(url: Self.homeURL))
+        showingHome = true
+        urlText = ""
     }
 
     func goBack() {
-        if webView.canGoBack { webView.goBack() }
+        if showingHome { return }
+        if webView.canGoBack {
+            webView.goBack()
+        } else {
+            loadHome()
+        }
     }
 
     func goForward() {
-        if webView.canGoForward { webView.goForward() }
+        if showingHome {
+            if webView.url != nil {
+                showingHome = false
+                urlText = webView.url?.absoluteString ?? ""
+            }
+            return
+        }
+        if webView.canGoForward {
+            webView.goForward()
+        }
     }
 
     func reloadOrStop() {
+        if showingHome { return }
         if webView.isLoading {
             webView.stopLoading()
         } else {

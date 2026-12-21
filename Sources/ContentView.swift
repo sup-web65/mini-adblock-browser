@@ -19,7 +19,7 @@ struct ContentView: View {
                 }
                 .accessibilityLabel(model.adBlockEnabled ? "Disable ad blocker" : "Enable ad blocker")
 
-                TextField("Search or enter website", text: $model.urlText)
+                TextField("ค้นหา Google หรือพิมพ์ URL", text: $model.urlText)
                     .textFieldStyle(.plain)
                     .font(.system(size: 15))
                     .keyboardType(.URL)
@@ -50,17 +50,18 @@ struct ContentView: View {
                     isAddressFocused = false
                     model.reloadOrStop()
                 } label: {
-                    Image(systemName: model.isLoading ? "xmark" : "arrow.clockwise")
+                    Image(systemName: model.isLoading && !model.showingHome ? "xmark" : "arrow.clockwise")
                         .font(.system(size: 16, weight: .medium))
                         .frame(width: 32, height: 32)
                 }
+                .disabled(model.showingHome)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(Color(.systemBackground))
 
             // Loading progress bar
-            if model.isLoading && model.progress < 1.0 {
+            if model.isLoading && model.progress < 1.0 && !model.showingHome {
                 ProgressView(value: model.progress)
                     .progressViewStyle(.linear)
                     .tint(.blue)
@@ -68,9 +69,17 @@ struct ContentView: View {
 
             Divider()
 
-            // Web content
-            WebViewRepresentable(webView: model.webView)
-                .ignoresSafeArea(edges: .horizontal)
+            // Home screen or Web content (keep WKWebView alive so background audio continues)
+            ZStack {
+                WebViewRepresentable(webView: model.webView)
+                    .ignoresSafeArea(edges: .horizontal)
+                    .opacity(model.showingHome ? 0 : 1)
+                    .allowsHitTesting(!model.showingHome)
+
+                if model.showingHome {
+                    HomeView(model: model)
+                }
+            }
 
             Divider()
 
@@ -80,16 +89,19 @@ struct ContentView: View {
                     Image(systemName: "chevron.left")
                         .frame(maxWidth: .infinity, minHeight: 40)
                 }
-                .disabled(!model.canGoBack)
+                .disabled(model.showingHome)
 
                 Button { model.goForward() } label: {
                     Image(systemName: "chevron.right")
                         .frame(maxWidth: .infinity, minHeight: 40)
                 }
-                .disabled(!model.canGoForward)
+                .disabled(!model.canGoForward && !(model.showingHome && model.webView.url != nil))
 
-                Button { model.loadHome() } label: {
-                    Image(systemName: "house")
+                Button {
+                    isAddressFocused = false
+                    model.loadHome()
+                } label: {
+                    Image(systemName: model.showingHome ? "house.fill" : "house")
                         .frame(maxWidth: .infinity, minHeight: 40)
                 }
 
