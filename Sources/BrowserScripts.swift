@@ -184,6 +184,68 @@ enum BrowserScripts {
     })();
     """
 
+    /// Automatically unmutes YouTube videos once per clip/playback start
+    /// (unless an ad is currently being skipped).
+    static let youtubeAutoUnmuteSource: String = """
+    (() => {
+      if (window.__miniAutoUnmuteInstalled) return;
+      if (!/(^|\\.)youtube\\.com$/i.test(location.hostname)) return;
+      window.__miniAutoUnmuteInstalled = true;
+
+      const unmuteSelectors = [
+        '.ytp-unmute',
+        '.ytp-mute-button[aria-label*="Unmute"]',
+        '.ytp-mute-button[aria-label*="unmute"]',
+        '.ytp-mute-button[aria-label*="เปิดเสียง"]',
+        'button.ytm-mute-button[aria-label*="Unmute"]',
+        'button.ytm-mute-button[aria-label*="เปิดเสียง"]',
+        '[aria-label*="Tap to unmute"]',
+        '[aria-label*="แตะเพื่อเปิดเสียง"]'
+      ];
+
+      let lastHandledKey = '';
+
+      function clickUnmuteButton() {
+        for (const sel of unmuteSelectors) {
+          const nodes = document.querySelectorAll(sel);
+          for (const el of nodes) {
+            if (el && el.offsetParent !== null && typeof el.click === 'function') {
+              try { el.click(); return true; } catch (e) {}
+            }
+          }
+        }
+        return false;
+      }
+
+      function checkAutoUnmute() {
+        if (window.__miniAdShowingNow || window.__miniMutedByAdSkip) return;
+
+        const video = document.querySelector('video');
+        if (!video) return;
+
+        const key = location.href + '|' + (video.currentSrc || video.src || '');
+        if (!key || key === lastHandledKey) return;
+
+        if (video.muted || video.volume === 0) {
+          clickUnmuteButton();
+          try {
+            video.muted = false;
+            if (video.volume === 0) video.volume = 1;
+          } catch (e) {}
+          lastHandledKey = key;
+        } else if (!video.paused) {
+          lastHandledKey = key;
+        }
+      }
+
+      for (const evt of ['play', 'playing', 'loadeddata']) {
+        document.addEventListener(evt, checkAutoUnmute, true);
+      }
+
+      setInterval(checkAutoUnmute, 500);
+    })();
+    """
+
     static func makeBackgroundPlayScript() -> WKUserScript {
         WKUserScript(
             source: backgroundPlaySource,
@@ -197,6 +259,14 @@ enum BrowserScripts {
             source: adSkipSource,
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: false
+        )
+    }
+
+    static func makeYouTubeAutoUnmuteScript() -> WKUserScript {
+        WKUserScript(
+            source: youtubeAutoUnmuteSource,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
         )
     }
 }

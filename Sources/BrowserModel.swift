@@ -275,6 +275,8 @@ final class BrowserModel: NSObject, ObservableObject {
             controller.addUserScript(BrowserScripts.makeBackgroundPlayScript())
         }
 
+        controller.addUserScript(BrowserScripts.makeYouTubeAutoUnmuteScript())
+
         if reload {
             webView.reload()
         }
