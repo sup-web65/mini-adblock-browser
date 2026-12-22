@@ -50,8 +50,8 @@ struct HomeView: View {
                 VStack(spacing: 6) {
                     Image(systemName: "globe")
                         .font(.system(size: 40, weight: .light))
-                        .foregroundColor(.blue)
-                    Text("MiniBrowser")
+                        .foregroundColor(.red)
+                    Text("Browser")
                         .font(.title2.weight(.bold))
                 }
                 .padding(.top, 36)
