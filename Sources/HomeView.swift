@@ -47,14 +47,29 @@ struct HomeView: View {
         ScrollView {
             VStack(spacing: 24) {
                 // Header
-                VStack(spacing: 6) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 40, weight: .light))
-                        .foregroundColor(.red)
-                    Text("Browser")
-                        .font(.title2.weight(.bold))
+                ZStack(alignment: .topTrailing) {
+                    VStack(spacing: 6) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 40, weight: .light))
+                            .foregroundColor(.red)
+                        Text("Browser")
+                            .font(.title2.weight(.bold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 36)
+
+                    Button {
+                        model.showingHomeSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundColor(.secondary)
+                            .padding(12)
+                    }
+                    .accessibilityLabel("ตั้งค่าหน้าแรก")
+                    .padding(.top, 8)
+                    .padding(.trailing, 8)
                 }
-                .padding(.top, 36)
 
                 // Google Search Box
                 HStack(spacing: 10) {
@@ -284,6 +299,60 @@ private struct BookmarkEditorSheet: View {
                     title = existing.title
                     url = existing.url
                 }
+            }
+        }
+    }
+}
+
+struct HomeSettingsSheet: View {
+    @ObservedObject var model: BrowserModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var homeURLInput: String = ""
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(
+                    header: Text("หน้าแรก (Home Page)"),
+                    footer: Text("เว้นว่างไว้เพื่อใช้หน้าค้นหา Google + บุ๊กมาร์ก หรือกดค้างที่ปุ่มบ้านเพื่อเปิดตั้งค่านี้ได้ทุกเมื่อ")
+                ) {
+                    TextField("เช่น https://m.youtube.com", text: $homeURLInput)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    if let currentURL = model.webView.url?.absoluteString, !model.showingHome {
+                        Button {
+                            homeURLInput = currentURL
+                        } label: {
+                            Label("ใช้หน้าเว็บปัจจุบัน", systemImage: "link")
+                        }
+                    }
+
+                    Button(role: .destructive) {
+                        homeURLInput = ""
+                    } label: {
+                        Label("ใช้หน้าแรกเริ่มต้น (ค้นหา + บุ๊กมาร์ก)", systemImage: "house")
+                    }
+                }
+            }
+            .navigationTitle("ตั้งค่าหน้าแรก")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("ยกเลิก") {
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("บันทึก") {
+                        model.setCustomHomeURL(homeURLInput)
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                homeURLInput = model.customHomeURL
             }
         }
     }

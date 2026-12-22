@@ -104,6 +104,21 @@ struct ContentView: View {
                     Image(systemName: model.showingHome ? "house.fill" : "house")
                         .frame(maxWidth: .infinity, minHeight: 40)
                 }
+                .contextMenu {
+                    Button {
+                        isAddressFocused = false
+                        model.showDefaultHome()
+                    } label: {
+                        Label("หน้าค้นหา + บุ๊กมาร์ก", systemImage: "magnifyingglass")
+                    }
+
+                    Button {
+                        isAddressFocused = false
+                        model.showingHomeSettings = true
+                    } label: {
+                        Label("ตั้งค่าหน้าแรก...", systemImage: "gearshape")
+                    }
+                }
 
                 Button {
                     model.backgroundPlayEnabled.toggle()
@@ -129,6 +144,9 @@ struct ContentView: View {
             }
             .padding(.horizontal, 8)
             .background(Color(.systemBackground))
+        }
+        .sheet(isPresented: $model.showingHomeSettings) {
+            HomeSettingsSheet(model: model)
         }
     }
 }

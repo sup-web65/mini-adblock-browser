@@ -12,6 +12,12 @@ final class BrowserModel: NSObject, ObservableObject {
     @Published var isLoading: Bool = false
     @Published var progress: Double = 0
     @Published var bookmarks: [BookmarkItem] = []
+    @Published var showingHomeSettings: Bool = false
+    @Published var customHomeURL: String {
+        didSet {
+            UserDefaults.standard.set(customHomeURL, forKey: Self.customHomeURLKey)
+        }
+    }
     @Published var adBlockEnabled: Bool {
         didSet {
             UserDefaults.standard.set(adBlockEnabled, forKey: "adBlockEnabled")
@@ -39,6 +45,7 @@ final class BrowserModel: NSObject, ObservableObject {
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
     private static let bookmarksStorageKey = "savedBookmarksV1"
+    private static let customHomeURLKey = "customHomeURLV1"
     private static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
     private static let defaultBookmarks: [BookmarkItem] = [
@@ -51,9 +58,11 @@ final class BrowserModel: NSObject, ObservableObject {
         let savedAdBlock = UserDefaults.standard.object(forKey: "adBlockEnabled") as? Bool ?? true
         let savedBgPlay = UserDefaults.standard.object(forKey: "backgroundPlayEnabled") as? Bool ?? true
         let savedDesktop = UserDefaults.standard.object(forKey: "desktopModeEnabled") as? Bool ?? false
+        let savedHome = UserDefaults.standard.string(forKey: Self.customHomeURLKey) ?? ""
         self.adBlockEnabled = savedAdBlock
         self.backgroundPlayEnabled = savedBgPlay
         self.desktopModeEnabled = savedDesktop
+        self.customHomeURL = savedHome
 
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
@@ -74,12 +83,33 @@ final class BrowserModel: NSObject, ObservableObject {
             guard let self = self else { return }
             self.ruleList = list
             self.applyContentRulesAndScripts(reload: false)
+            if !self.customHomeURL.isEmpty {
+                self.openURLString(self.customHomeURL)
+            }
         }
     }
 
     deinit {
         notificationObservers.forEach { NotificationCenter.default.removeObserver($0) }
         endBackgroundTask()
+    }
+
+    // MARK: - Home URL
+
+    func setCustomHomeURL(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            customHomeURL = ""
+            showDefaultHome()
+        } else {
+            let normalized = Self.normalizedURLString(trimmed)
+            customHomeURL = normalized
+        }
+    }
+
+    func showDefaultHome() {
+        showingHome = true
+        urlText = ""
     }
 
     // MARK: - Bookmarks
@@ -98,7 +128,7 @@ final class BrowserModel: NSObject, ObservableObject {
         }
     }
 
-    private static func normalizedBookmarkURL(_ raw: String) -> String {
+    private static func normalizedURLString(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: trimmed), url.scheme != nil {
             return trimmed
@@ -107,7 +137,7 @@ final class BrowserModel: NSObject, ObservableObject {
     }
 
     func addBookmark(title: String, url: String) {
-        let normalized = Self.normalizedBookmarkURL(url)
+        let normalized = Self.normalizedURLString(url)
         bookmarks.append(BookmarkItem(title: title, url: normalized))
         saveBookmarks()
     }
@@ -115,7 +145,7 @@ final class BrowserModel: NSObject, ObservableObject {
     func updateBookmark(id: UUID, title: String, url: String) {
         guard let index = bookmarks.firstIndex(where: { $0.id == id }) else { return }
         bookmarks[index].title = title
-        bookmarks[index].url = Self.normalizedBookmarkURL(url)
+        bookmarks[index].url = Self.normalizedURLString(url)
         saveBookmarks()
     }
 
@@ -309,8 +339,11 @@ final class BrowserModel: NSObject, ObservableObject {
     }
 
     func loadHome() {
-        showingHome = true
-        urlText = ""
+        if !customHomeURL.isEmpty {
+            openURLString(customHomeURL)
+        } else {
+            showDefaultHome()
+        }
     }
 
     func goBack() {
@@ -318,7 +351,7 @@ final class BrowserModel: NSObject, ObservableObject {
         if webView.canGoBack {
             webView.goBack()
         } else {
-            loadHome()
+            showDefaultHome()
         }
     }
 
